@@ -1,0 +1,233 @@
+﻿// This schema captures the production data model even though local learning mode uses in-memory repositories.
+// Called by: Prisma tooling and the repository layer when switching from mock mode to real Postgres.
+// Calls: N/A (schema definition file).
+// Junior pitfall: forgetting composite tenant-level unique constraints and leaking data between tenants.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  PLATFORM_ADMIN
+  HR_MANAGER
+  HR_SPECIALIST
+  PEOPLE_MANAGER
+  EMPLOYEE
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  LEAVE
+  TERMINATED
+}
+
+enum CompensationChangeType {
+  SALARY_ADJUSTMENT
+  BONUS
+  EQUITY_GRANT
+}
+
+enum CompensationChangeStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  APPLIED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum TaskStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum NotificationJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model Tenant {
+  id               String               @id @default(cuid())
+  name             String
+  slug             String               @unique
+  createdAt        DateTime             @default(now())
+  users            User[]
+  orgUnits         OrgUnit[]
+  employees        Employee[]
+  compensation     CompensationChange[]
+  approvals        ApprovalRequest[]
+  tasks            Task[]
+  auditLogs        AuditLog[]
+  adminSettings    AdminSetting[]
+  notificationJobs NotificationJob[]
+}
+
+model User {
+  id          String   @id @default(cuid())
+  tenantId    String
+  email       String
+  displayName String
+  role        Role
+  employeeId  String?
+  createdAt   DateTime @default(now())
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, email])
+  @@index([tenantId, role])
+}
+
+model OrgUnit {
+  id        String    @id @default(cuid())
+  tenantId  String
+  name      String
+  code      String
+  parentId  String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  parent    OrgUnit?  @relation("OrgUnitHierarchy", fields: [parentId], references: [id])
+  children  OrgUnit[] @relation("OrgUnitHierarchy")
+
+  @@unique([tenantId, code])
+  @@index([tenantId, parentId])
+}
+
+model Employee {
+  id              String         @id @default(cuid())
+  tenantId        String
+  employeeNumber  String
+  firstName       String
+  lastName        String
+  workEmail       String
+  jobTitle        String
+  status          EmployeeStatus @default(ACTIVE)
+  managerId       String?
+  orgUnitId       String
+  hiredAt         DateTime
+  terminatedAt    DateTime?
+  createdByUserId String
+  updatedAt       DateTime       @updatedAt
+  tenant          Tenant         @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, employeeNumber])
+  @@unique([tenantId, workEmail])
+  @@index([tenantId, managerId])
+  @@index([tenantId, orgUnitId])
+}
+
+model CompensationChange {
+  id               String                   @id @default(cuid())
+  tenantId         String
+  employeeId       String
+  proposedByUserId String
+  type             CompensationChangeType
+  amountCents      Int
+  currency         String
+  reason           String
+  effectiveDate    DateTime
+  status           CompensationChangeStatus @default(DRAFT)
+  submittedAt      DateTime?
+  approvedAt       DateTime?
+  rejectedAt       DateTime?
+  appliedAt        DateTime?
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @updatedAt
+  tenant           Tenant                   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, employeeId])
+  @@index([tenantId, status])
+}
+
+model ApprovalRequest {
+  id                 String         @id @default(cuid())
+  tenantId           String
+  entityType         String
+  entityId           String
+  requestedByUserId  String
+  assignedApproverId String
+  status             ApprovalStatus @default(PENDING)
+  decisionNotes      String?
+  decidedAt          DateTime?
+  createdAt          DateTime       @default(now())
+  tenant             Tenant         @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status, assignedApproverId])
+}
+
+model Task {
+  id            String     @id @default(cuid())
+  tenantId      String
+  title         String
+  description   String
+  status        TaskStatus @default(OPEN)
+  ownerUserId   String
+  assigneeUserId String?
+  dueDate       DateTime?
+  entityType    String?
+  entityId      String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  tenant        Tenant     @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status])
+  @@index([tenantId, assigneeUserId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String
+  metadata    Json
+  createdAt   DateTime @default(now())
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, entityType, entityId])
+}
+
+model AdminSetting {
+  id              String   @id @default(cuid())
+  tenantId        String
+  key             String
+  valueJson       Json
+  updatedByUserId String
+  updatedAt       DateTime @updatedAt
+  tenant          Tenant   @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, key])
+}
+
+model NotificationJob {
+  id          String                @id @default(cuid())
+  tenantId    String
+  type        String
+  payload     Json
+  status      NotificationJobStatus @default(QUEUED)
+  attempts    Int                   @default(0)
+  availableAt DateTime              @default(now())
+  processedAt DateTime?
+  error       String?
+  createdAt   DateTime              @default(now())
+  tenant      Tenant                @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, status, availableAt])
+}
+
+// SENIOR NOTE: Review this boundary carefully; incorrect changes here can cause security, data integrity, or maintainability regressions.
+
