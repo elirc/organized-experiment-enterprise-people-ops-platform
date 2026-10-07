@@ -114,3 +114,35 @@ Reviewer checks:
 - Queue claim semantics.
 - Required auth/validation/state/isolation tests.
 Junior miss: not flagging race-condition risk in queue claim code.
+
+---
+
+## Journal claims checked against the code
+
+The repository has a single commit (`Import enterprise-people-ops-platform from Organized Desktop`), so the stages and slices above cannot be matched to commits; they describe intent. Each claim was checked against the files as they exist:
+
+| Journal claim | Verdict | Evidence |
+| --- | --- | --- |
+| Stage 1: thin routes | holds | all 10 route files are a single `withApiHandler({...})` per method; the audit route alone parses a query param (`audit-logs/route.ts:14-17`) |
+| Stage 2: Prisma schema preserved for production | holds, with a caveat | `prisma/schema.prisma` exists, but `src/lib/db/prisma.ts` is imported by nothing and no repository has a Prisma implementation |
+| Stage 4: centralized permissions | holds | one matrix, one caller (`withApiHandler.ts:35`) |
+| Stage 5: workflow guards in services | partly | DRAFT-only submit exists (`compensationService.ts:92-94`); no SUBMITTED-only decision (`approvalService.ts:43-56`) |
+| Stage 6: async queue + worker | partly | queue and worker exist; nothing runs the worker; failures stop the batch and are not retried |
+| Stage 6: focused tests | holds, but | 4 tests exist; the one that imports a route is expected to fail because `withApiHandler.ts` does not parse |
+| Slice 1 reviewer check: auth -> permission -> validation order | holds | verified by running: permission failure wins over malformed JSON |
+| Slice 3 reviewer check: assigned approver + pending-only | holds | `approvalService.ts:30-36`; but neither check prevents self-assignment at draft time |
+| Slice 4 reviewer check: strict admin config write role | holds | `ADMIN_CONFIG_WRITE: ["PLATFORM_ADMIN"]` (`permissions.ts:39`) |
+| Slice 5 reviewer check: queue claim semantics | flagged in code | `notificationJobRepository.ts:47` notes the need for `FOR UPDATE SKIP LOCKED` |
+
+## What a Slice 6 would contain
+
+If this journal continued, the findings from the review suggest the next slice, in order:
+
+1. Fix the header comment in `withApiHandler.ts:3` and add a route-import smoke test.
+2. Add the SUBMITTED-before-decision guard and a proposer-is-not-approver guard; return 403 for the wrong approver.
+3. Rename the decision job type (or split it into approved/rejected) so `COMP_CHANGE_APPLIED` is reserved for an actual `APPLIED` transition.
+4. Retry and backoff for failed jobs; `continue` past failures; wire a worker entry point.
+5. Await `params` in `withApiHandler` for Next 15+.
+6. Clear `terminatedAt` on re-activation; enforce employee-number uniqueness; normalize email case.
+
+**Goal:** turn item 2 into a reviewable PR description in this journal's format (Purpose / Novel files / Reviewer checks / Junior miss). **Check:** "Novel files" is empty (only `approvalService.ts`, `compensationService.ts` and a test change), and the junior miss is "guarding the approval's status but not the change's status".
